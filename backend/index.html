@@ -1,0 +1,72 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Payroll · {{COMPANY}}</title>
+<style>
+*{box-sizing:border-box}body{margin:0;font:14px system-ui,sans-serif;background:#f5f6f4;color:#1d2b24;display:flex;min-height:100vh}
+nav{width:210px;background:#1d2b24;color:#fff;padding:20px 12px}nav h1{font-size:17px;padding:0 10px}
+nav a{display:block;color:#cfd8d3;text-decoration:none;padding:10px;border-radius:8px}nav a.on{background:#38503f;color:#fff}
+main{flex:1;padding:24px;min-width:0}.cards{display:flex;gap:12px;flex-wrap:wrap}.card{background:#fff;border-radius:12px;padding:18px;min-width:180px}.card b{display:block;font-size:24px}
+.wrap{overflow-x:auto;background:#fff;border-radius:12px;margin-top:16px}table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:11px;border-bottom:1px solid #eee}
+button,.btn{background:#2f6b47;color:#fff;border:0;border-radius:8px;padding:8px 13px;cursor:pointer;text-decoration:none}button.alt{background:#e8ece9;color:#1d2b24}
+dialog{border:0;border-radius:12px;width:min(380px,92vw)}label{display:block;margin:10px 0}input,select{display:block;width:100%;padding:8px;margin-top:4px}
+@media(max-width:700px){body{display:block}nav{width:auto;display:flex;overflow-x:auto}nav h1{display:none}}
+</style></head><body><nav><h1>{{COMPANY}}</h1></nav><main></main><dialog><form method="dialog"></form></dialog>
+<script>
+const FIELDS={employees:['name','email','department','role','monthly_salary_usd','status'],projects:['name','owner','status','due'],tasks:['title','assignee','status','due'],time:['employee','date','hours','note'],benefits:['employee','benefit','start','note']};
+const PAGES=['overview','employees','payroll','projects','tasks','time','benefits','reports'];
+const OPTIONS={employees:['Active','Inactive'],projects:['Planned','In progress','Done'],tasks:['To do','In progress','Done']};
+const $=q=>document.querySelector(q),esc=v=>String(v??'').replace(/[&<>"']/g,c=>`&#${c.charCodeAt(0)};`);
+const title=s=>esc(s[0].toUpperCase()+s.slice(1).replaceAll('_',' ').replace('usd','(USD)'));
+const usd=n=>'$'+Number(n).toLocaleString('en-US',{maximumFractionDigits:2});
+let data,page;
+const table=(head,rows)=>rows.length?`<div class="wrap"><table><tr>${head.map(h=>`<th>${h}</th>`).join('')}</tr>${rows.map(r=>`<tr>${r.map(c=>`<td>${c}</td>`).join('')}</tr>`).join('')}</table></div>`:'<p>Nothing here yet.</p>';
+async function api(url,method='GET',body){
+  const r=await fetch(url,{method,body:body&&JSON.stringify(body)});
+  const j=await r.json().catch(()=>({}));
+  if(!r.ok)throw Error(j.error||'Something went wrong');
+  return j;
+}
+async function change(url,method,body){try{await api(url,method,body);await load()}catch(e){alert(e.message)}}
+async function load(){try{data=await api('/api/data');show()}catch(e){$('main').textContent=e.message}}
+function show(){
+  page=PAGES.includes(location.hash.slice(1))?location.hash.slice(1):'overview';
+  $('nav').innerHTML=`<h1>{{COMPANY}}</h1>`+PAGES.map(p=>`<a href="#${p}" class="${p==page?'on':''}">${title(p)}</a>`).join('')+'<a href="/payslips">Payslips &amp; tax</a>';
+  let h=`<h2>${title(page)}</h2>`;
+  const active=data.employees.filter(e=>e.status=='Active'),monthly=active.reduce((t,e)=>t+e.salary/12,0);
+  if(page=='overview'){
+    const last=data.payroll[0];
+    h+=`<div class="cards">${[['Active employees',active.length],['Monthly salaries',usd(monthly)],['Last net payroll',last?usd(last.net):'None'],['Open tasks',data.tasks.filter(t=>t.status!='Done').length]].map(([a,b])=>`<div class="card">${a}<b>${b}</b></div>`).join('')}</div>`;
+  }else if(page=='reports'){
+    const by={};active.forEach(e=>{by[e.department]??=[0,0];by[e.department][0]++;by[e.department][1]+=e.salary/12});
+    h+=table(['Department','Employees','Monthly salaries'],Object.entries(by).map(([d,[n,s]])=>[esc(d),n,usd(s)]))+'<h3>Payroll history</h3>'+table(['Month','Gross','Deductions','Net'],data.payroll.map(r=>[esc(r.period),usd(r.gross),usd(r.deductions),usd(r.net)]));
+  }else if(page=='payroll'){
+    h+='<button data-run>Run this month’s payroll</button> <a class="btn" href="/payslips">View payslips</a>'+table(['Month','Date','Employees','Gross','Deductions','Net',''],data.payroll.map(r=>[esc(r.period),esc(r.pay_date),r.employees,usd(r.gross),usd(r.deductions),usd(r.net),`<button class="alt" data-del="${r.id}">Delete</button>`]));
+  }else{
+    const f=FIELDS[page];
+    h+='<button data-edit="">Add new</button>'+table([...f.map(title),''],data[page].map(x=>[...f.map(k=>k=='monthly_salary_usd'?usd(x.salary/12):esc(x[k])),`<button class="alt" data-edit="${x.id}">Edit</button> <button class="alt" data-del="${x.id}">Delete</button>`]));
+  }
+  $('main').innerHTML=h;
+}
+function edit(id){
+  const x=data[page].find(r=>r.id==id)||{};
+  if(x.salary!=null)x.monthly_salary_usd=+(x.salary/12).toFixed(2);
+  $('form').innerHTML=FIELDS[page].map(k=>{
+    if(k=='status')return `<label>Status<select name="status">${OPTIONS[page].map(o=>`<option ${o==x.status?'selected':''}>${o}</option>`).join('')}</select></label>`;
+    const type={monthly_salary_usd:'number',hours:'number',email:'email',date:'date',due:'date',start:'date'}[k]||'text';
+    return `<label>${title(k)}<input name="${k}" type="${type}" ${type=='number'?'min="0" step="0.01"':''} value="${esc(x[k])}" ${k=='note'?'':'required'}></label>`;
+  }).join('')+'<button value="save">Save</button> <button class="alt" value="" formnovalidate>Cancel</button>';
+  $('dialog').returnValue='';
+  $('dialog').onclose=()=>{
+    if($('dialog').returnValue!='save')return;
+    const v=Object.fromEntries(new FormData($('form')));
+    if(page=='employees')v.salary=v.monthly_salary_usd*12;
+    change(`/api/${page}${id?'/'+id:''}`,id?'PUT':'POST',v);
+  };
+  $('dialog').showModal();
+}
+$('main').onclick=e=>{
+  const d=e.target.dataset;
+  if('run' in d)change('/api/payroll','POST');
+  if('edit' in d)edit(d.edit);
+  if(d.del&&confirm('Delete this item?'))change(`/api/${page}/${d.del}`,'DELETE');
+};
+onhashchange=()=>data&&show();load();
+</script></body></html>
