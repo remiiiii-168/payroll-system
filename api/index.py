@@ -21,15 +21,7 @@ class handler(Handler):
         if self.command != "GET" and origin and urlparse(origin).netloc != self.headers.get("Host"):
             self.send_error(403)
             return False
-        password = os.environ.get("APP_PASSWORD", "")
-        expected = b"Basic " + base64.b64encode(f"admin:{password}".encode())
-        given = self.headers.get("Authorization", "").encode()
-        if not password or not hmac.compare_digest(given, expected):
-            self.send_response(401)
-            self.send_header("WWW-Authenticate", 'Basic realm="Payroll"')
-            self.send_header("Content-Length", "0")
-            self.end_headers()
-            return False
+        
         if not os.environ.get("DATABASE_URL"):
             self.send_error(500, "DATABASE_URL is not set")
             return False
